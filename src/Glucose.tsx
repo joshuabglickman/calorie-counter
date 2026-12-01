@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { fromKey, todayKey } from './dates';
 import {
   GLUCOSE_TAGS,
@@ -126,7 +126,7 @@ export function GlucoseModal({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={close} onShow={reset}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.backdrop}>
+      <KeyboardAvoidingView behavior="padding" style={s.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={close} />
         <View style={s.dialog}>
           <View style={s.titleRow}>

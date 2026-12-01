@@ -179,10 +179,7 @@ function Main() {
   const saveEntry = useCallback(
     (draft: EntryDraft) => {
       const kcal = calcCalories(draft.amount, draft.unit, draft.kcalPer);
-      const { remember, carbsPerKcal, proteinPerKcal, sodiumPerKcal, ...fields } = draft;
-      const carbs = calcCarbs(kcal, carbsPerKcal);
-      const protein = calcGrams(kcal, proteinPerKcal);
-      const sodium = calcGrams(kcal, sodiumPerKcal);
+      const { remember, carbs, protein, sodium, ...fields } = draft;
       setData((prev) => {
         const entries = editing
           ? prev.entries.map((e) => (e.id === editing.id ? { ...e, ...fields, kcal, carbs, protein, sodium } : e))
@@ -796,7 +793,7 @@ function WeightModal({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.centerBackdrop}>
+      <KeyboardAvoidingView behavior="padding" style={s.centerBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={s.dialog}>
           <Text style={s.dialogTitle}>Weight · {dayLabel}</Text>
@@ -871,7 +868,7 @@ function GoalModal({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.centerBackdrop}>
+      <KeyboardAvoidingView behavior="padding" style={s.centerBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View style={s.dialog}>
           <Text style={s.dialogTitle}>{title}</Text>

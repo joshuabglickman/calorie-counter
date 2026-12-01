@@ -4,7 +4,6 @@ import {
   Alert,
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -34,12 +33,8 @@ import {
 } from './storage';
 import { Theme, useTheme } from './theme';
 
-export type EntryDraft = Pick<Entry, 'name' | 'amount' | 'unit' | 'kcalPer'> & {
+export type EntryDraft = Pick<Entry, 'name' | 'amount' | 'unit' | 'kcalPer' | 'carbs' | 'protein' | 'sodium'> & {
   meal: Meal;
-  /** Grams of carbs per kcal for this food; null if unknown. */
-  carbsPerKcal: number | null;
-  proteinPerKcal: number | null;
-  sodiumPerKcal: number | null;
   /** Set when the food should be saved to the user's foods (typed calories or online pick). */
   remember: null | {
     units: Record<string, number>;
@@ -76,6 +71,13 @@ function perLabel(unit: Unit): string {
   return unitBasis(unit) === 100 ? `100 ${unit}` : unit;
 }
 
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** A typed nutrient value: undefined when left blank, NaN when not a number. */
+function optNumber(text: string): number | undefined {
+  return text.trim() === '' ? undefined : parseNumber(text);
+}
+
 function capitalize(s: string): string {
   return s ? s[0].toUpperCase() + s.slice(1) : s;
 }
@@ -98,6 +100,10 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
   const [amount, setAmount] = useState('1');
   const [unit, setUnit] = useState<Unit>('serving');
   const [kcalText, setKcalText] = useState('');
+  // Net carbs (g), protein (g) and sodium (mg) per unit, when adjusting or typing a new food.
+  const [carbsText, setCarbsText] = useState('');
+  const [proteinText, setProteinText] = useState('');
+  const [sodiumText, setSodiumText] = useState('');
   const [manual, setManual] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(true);
   /** A food chosen from the suggestions; it sticks while the name field still shows its name. */
@@ -106,6 +112,9 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
   const lastFood = useRef<string | null>(null);
   const amountRef = useRef<TextInputInstance>(null);
   const kcalRef = useRef<TextInputInstance>(null);
+  const carbsRef = useRef<TextInputInstance>(null);
+  const proteinRef = useRef<TextInputInstance>(null);
+  const sodiumRef = useRef<TextInputInstance>(null);
 
   useEffect(() => {
     if (!visible) return;
@@ -114,11 +123,26 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
     setMeal(editing ? entryMeal(editing) : defaultMeal);
     if (editing) {
       const f = findExact(editing.name, mine);
-      const matchesList = !!f && editing.unit in f.units && Math.abs(f.units[editing.unit] - editing.kcalPer) < 0.5;
+      // Same as the list unless calories or a nutrient was adjusted (allowing for rounding).
+      const same = (v: number | undefined, per: number | null | undefined, tol: number) =>
+        v === undefined || per == null || Math.abs(v - editing.kcal * per) <= tol;
+      const matchesList =
+        !!f &&
+        editing.unit in f.units &&
+        Math.abs(f.units[editing.unit] - editing.kcalPer) < 0.5 &&
+        same(editing.carbs, f.carbsPerKcal, 0.15) &&
+        same(editing.protein, f.proteinPerKcal, 0.6) &&
+        same(editing.sodium, f.sodiumPerKcal, 0.6);
+      const factor = editing.amount / unitBasis(editing.unit);
+      const perUnit = (v: number | undefined, round: (n: number) => number) =>
+        v === undefined || !(factor > 0) ? '' : fmt(round(v / factor));
       setName(editing.name);
       setAmount(fmt(editing.amount));
       setUnit(editing.unit);
       setKcalText(fmt(editing.kcalPer));
+      setCarbsText(perUnit(editing.carbs, round1));
+      setProteinText(perUnit(editing.protein, round1));
+      setSodiumText(perUnit(editing.sodium, Math.round));
       setManual(!matchesList);
       setShowSuggestions(false);
       lastFood.current = f?.name ?? null;
@@ -127,6 +151,9 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
       setAmount('1');
       setUnit('serving');
       setKcalText('');
+      setCarbsText('');
+      setProteinText('');
+      setSodiumText('');
       setManual(false);
       setShowSuggestions(true);
       lastFood.current = null;
@@ -215,7 +242,12 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
 
   const startAdjust = () => {
     if (!food) return;
-    setKcalText(fmt(food.units[effUnit]));
+    const k = food.units[effUnit];
+    const perUnit = (per: number | null, round: (n: number) => number) => (per == null ? '' : fmt(round(k * per)));
+    setKcalText(fmt(k));
+    setCarbsText(perUnit(food.carbsPerKcal, round1));
+    setProteinText(perUnit(food.proteinPerKcal, round1));
+    setSodiumText(perUnit(food.sodiumPerKcal, Math.round));
     setUnit(effUnit);
     setManual(true);
     setTimeout(() => kcalRef.current?.focus(), 50);
@@ -224,14 +256,31 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
   const amountNum = parseNumber(amount);
   const kcalPer = useList ? food.units[effUnit] : parseNumber(kcalText);
   const entryName = food ? food.name : capitalize(query);
-  const valid = entryName !== '' && amountNum > 0 && kcalPer >= 0 && !Number.isNaN(kcalPer);
+  // Typed nutrients per unit (only used when adjusting / typing calories).
+  const carbsU = optNumber(carbsText);
+  const proteinU = optNumber(proteinText);
+  const sodiumU = optNumber(sodiumText);
+  const nutrientsOk = useList || [carbsU, proteinU, sodiumU].every((v) => v === undefined || v >= 0);
+  const valid = entryName !== '' && amountNum > 0 && kcalPer >= 0 && !Number.isNaN(kcalPer) && nutrientsOk;
   const total = valid ? calcCalories(amountNum, effUnit, kcalPer) : null;
-  const carbsPer = food?.carbsPerKcal ?? null;
-  const proteinPer = food?.proteinPerKcal ?? null;
-  const sodiumPer = food?.sodiumPerKcal ?? null;
-  const totalCarbs = total === null ? undefined : calcCarbs(total, carbsPer);
-  const totalProtein = total === null ? undefined : calcGrams(total, proteinPer);
-  const totalSodium = total === null ? undefined : calcGrams(total, sodiumPer);
+  const factor = amountNum / unitBasis(effUnit);
+  // Nutrients per kcal: from the list, or from what was typed.
+  const perKcalOf = (v: number | undefined) => (v === undefined || !(kcalPer > 0) ? null : v / kcalPer);
+  const carbsPer = useList ? food.carbsPerKcal : perKcalOf(carbsU);
+  const proteinPer = useList ? food.proteinPerKcal : perKcalOf(proteinU);
+  const sodiumPer = useList ? food.sodiumPerKcal : perKcalOf(sodiumU);
+  let totalCarbs: number | undefined;
+  let totalProtein: number | undefined;
+  let totalSodium: number | undefined;
+  if (total !== null && useList) {
+    totalCarbs = calcCarbs(total, carbsPer);
+    totalProtein = calcGrams(total, proteinPer);
+    totalSodium = calcGrams(total, sodiumPer);
+  } else if (total !== null) {
+    totalCarbs = carbsU === undefined ? undefined : round1(carbsU * factor);
+    totalProtein = proteinU === undefined ? undefined : Math.round(proteinU * factor);
+    totalSodium = sodiumU === undefined ? undefined : Math.round(sodiumU * factor);
+  }
 
   const submit = () => {
     if (!valid) return;
@@ -245,7 +294,9 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
       amount: amountNum,
       unit: effUnit,
       kcalPer,
-      ...per,
+      carbs: totalCarbs,
+      protein: totalProtein,
+      sodium: totalSodium,
       remember,
     });
   };
@@ -275,8 +326,12 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <Pressable style={s.backdrop} onPress={onClose} accessibilityLabel="Close" />
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <Pressable
+          style={[s.backdrop, { minHeight: insets.top + 8 }]}
+          onPress={onClose}
+          accessibilityLabel="Close"
+        />
         <View style={[s.sheet, { paddingBottom: insets.bottom + 10 }]}>
           <View style={s.headerRow}>
             <Text style={s.title}>{editing ? 'Edit entry' : `Add to ${dayLabel.toLowerCase()}`}</Text>
@@ -293,7 +348,7 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
             ))}
           </View>
 
-          <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 520 }}>
+          <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 520, flexShrink: 1 }}>
             <Text style={s.label}>What did you eat?</Text>
             <TextInput
               style={s.input}
@@ -362,31 +417,51 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
                   ≈ {fmt(Math.round(food.units[effUnit] * 10) / 10)} kcal per {perLabel(effUnit)}
                 </Text>
                 <Pressable onPress={startAdjust} hitSlop={10}>
-                  <Text style={s.link}>Adjust</Text>
+                  <Text style={s.link}>Adjust values</Text>
                 </Pressable>
               </View>
             ) : (
               <>
                 <View style={s.labelRow}>
-                  <Text style={s.label}>Calories per {perLabel(effUnit)}</Text>
+                  <Text style={s.label}>Per {perLabel(effUnit)}</Text>
                   {food && (
                     <Pressable onPress={() => setManual(false)} hitSlop={10}>
-                      <Text style={[s.link, { fontSize: 14 }]}>Use list value</Text>
+                      <Text style={[s.link, { fontSize: 14 }]}>Use list values</Text>
                     </Pressable>
                   )}
                 </View>
-                <TextInput
-                  ref={kcalRef}
-                  style={s.input}
-                  value={kcalText}
-                  onChangeText={setKcalText}
-                  keyboardType="decimal-pad"
-                  placeholder="kcal"
-                  placeholderTextColor={t.muted}
-                  selectTextOnFocus
-                  returnKeyType="done"
-                  onSubmitEditing={submit}
-                />
+                <View style={s.nutrients}>
+                  {(
+                    [
+                      ['Calories', 'kcal', kcalText, setKcalText, kcalRef, carbsRef],
+                      ['Net carbs', 'g', carbsText, setCarbsText, carbsRef, proteinRef],
+                      ['Protein', 'g', proteinText, setProteinText, proteinRef, sodiumRef],
+                      ['Sodium', 'mg', sodiumText, setSodiumText, sodiumRef, null],
+                    ] as const
+                  ).map(([label, unitLabel, value, setValue, ref, next]) => {
+                    const bad = value.trim() !== '' && !(parseNumber(value) >= 0);
+                    return (
+                      <View key={label} style={s.nutrient}>
+                        <Text style={s.nutrientLabel} numberOfLines={1}>
+                          {label}
+                        </Text>
+                        <TextInput
+                          ref={ref}
+                          style={[s.input, s.nutrientInput, bad && { borderColor: t.danger }]}
+                          value={value}
+                          onChangeText={setValue}
+                          keyboardType="decimal-pad"
+                          placeholder={unitLabel}
+                          placeholderTextColor={t.muted}
+                          selectTextOnFocus
+                          returnKeyType={next ? 'next' : 'done'}
+                          submitBehavior={next ? 'submit' : 'blurAndSubmit'}
+                          onSubmitEditing={() => (next ? next.current?.focus() : submit())}
+                        />
+                      </View>
+                    );
+                  })}
+                </View>
                 {!food && query !== '' && (
                   <Text style={s.hint}>
                     Not found. Try “Search online”, or enter the calories once and they’ll be remembered.
@@ -429,6 +504,7 @@ const styles = (t: Theme) =>
   StyleSheet.create({
     backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },
     sheet: {
+      flexShrink: 1,
       backgroundColor: t.card,
       borderTopLeftRadius: 20,
       borderTopRightRadius: 20,
@@ -498,6 +574,10 @@ const styles = (t: Theme) =>
     },
     perText: { color: t.muted, fontSize: 14, flexShrink: 1 },
     hint: { color: t.muted, fontSize: 13, marginTop: 6, lineHeight: 18 },
+    nutrients: { flexDirection: 'row', gap: 6 },
+    nutrient: { flex: 1 },
+    nutrientLabel: { fontSize: 12, color: t.muted, marginBottom: 3 },
+    nutrientInput: { paddingHorizontal: 8, textAlign: 'center' },
     totalRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
