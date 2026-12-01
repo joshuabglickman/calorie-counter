@@ -54,6 +54,8 @@ type Props = {
   dayLabel: string;
   onSave: (draft: EntryDraft) => void;
   onDelete: (entry: Entry) => void;
+  /** Removes one of the user's saved foods (by name). */
+  onForget: (name: string) => void;
   onClose: () => void;
 };
 
@@ -89,7 +91,17 @@ const SOURCE_LABEL: Record<FoodOption['source'], string> = {
   online: 'USDA online',
 };
 
-export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSave, onDelete, onClose }: Props) {
+export function EntryForm({
+  visible,
+  editing,
+  defaultMeal,
+  foods,
+  dayLabel,
+  onSave,
+  onDelete,
+  onForget,
+  onClose,
+}: Props) {
   const t = useTheme();
   const s = useMemo(() => styles(t), [t]);
   const insets = useSafeAreaInsets();
@@ -108,6 +120,8 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
   const [showSuggestions, setShowSuggestions] = useState(true);
   /** A food chosen from the suggestions; it sticks while the name field still shows its name. */
   const [picked, setPicked] = useState<FoodOption | null>(null);
+  /** "Add as a new food": use the typed name and values, don't match anything. */
+  const [custom, setCustom] = useState(false);
   const [online, setOnline] = useState<OnlineState>({ status: 'idle' });
   const lastFood = useRef<string | null>(null);
   const amountRef = useRef<TextInputInstance>(null);
@@ -120,6 +134,7 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
     if (!visible) return;
     setOnline({ status: 'idle' });
     setPicked(null);
+    setCustom(false);
     setMeal(editing ? entryMeal(editing) : defaultMeal);
     if (editing) {
       const f = findExact(editing.name, mine);
@@ -163,11 +178,12 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
   }, [visible, editing, defaultMeal]);
 
   const resolved = useMemo(() => {
+    if (custom) return { food: null, parsed: parseQuery(name), guessed: false };
     if (picked && picked.name === name) {
       return { food: picked, parsed: { amount: null, unit: null, query: name }, guessed: false };
     }
     return resolve(name, mine);
-  }, [name, mine, picked]);
+  }, [name, mine, picked, custom]);
   const { food, parsed, guessed } = resolved;
 
   const useList = !!food && !manual;
@@ -208,6 +224,9 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
 
   const onChangeName = (text: string) => {
     setName(text);
+    // Still a new food while its name is being edited; start over when the field is cleared.
+    if (custom && text.trim() !== '') return;
+    setCustom(false);
     setShowSuggestions(true);
     const r = picked && picked.name === text ? null : resolve(text, mine);
     if (r) applyFood(r.food, r.parsed);
@@ -223,6 +242,27 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
     setAmount(fmt(p.amount ?? 1));
     setUnit(startUnit(f, p));
     amountRef.current?.focus();
+  };
+
+  const addNew = () => {
+    setCustom(true);
+    setPicked(null);
+    setManual(true);
+    setShowSuggestions(false);
+    lastFood.current = null;
+    setKcalText('');
+    setCarbsText('');
+    setProteinText('');
+    setSodiumText('');
+    if (!UNITS.includes(unit)) setUnit('serving');
+    setTimeout(() => kcalRef.current?.focus(), 50);
+  };
+
+  const confirmForget = (f: FoodOption) => {
+    Alert.alert('Forget this food?', `Remove your saved “${f.name}” and its values? Logged entries stay as they are.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Forget', style: 'destructive', onPress: () => onForget(f.name) },
+    ]);
   };
 
   const runOnline = async () => {
@@ -255,7 +295,9 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
 
   const amountNum = parseNumber(amount);
   const kcalPer = useList ? food.units[effUnit] : parseNumber(kcalText);
-  const entryName = food ? food.name : capitalize(query);
+  // A guessed food that gets adjusted is really a different food: keep the name that was typed.
+  const keepTyped = !food || (manual && guessed);
+  const entryName = keepTyped ? capitalize(query) : food.name;
   // Typed nutrients per unit (only used when adjusting / typing calories).
   const carbsU = optNumber(carbsText);
   const proteinU = optNumber(proteinText);
@@ -363,14 +405,45 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
               onSubmitEditing={() => (valid && useList ? submit() : amountRef.current?.focus())}
             />
 
-            {food && (
-              <Text style={s.matched}>
-                ✓ {food.name} <Text style={s.matchedSource}>· {SOURCE_LABEL[food.source]}</Text>
-              </Text>
+            {food && keepTyped && entryName !== '' && (
+              <Text style={s.matched}>✓ Saving as “{entryName}” with your values</Text>
+            )}
+            {food && !keepTyped && (
+              <View style={s.matchedRow}>
+                <Text style={[s.matched, { flexShrink: 1 }]}>
+                  ✓ {food.name} <Text style={s.matchedSource}>· {SOURCE_LABEL[food.source]}</Text>
+                </Text>
+                {food.source === 'mine' && (
+                  <Pressable onPress={() => confirmForget(food)} hitSlop={8}>
+                    <Text style={s.forget}>Forget</Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+            {custom && query !== '' && (
+              <View style={s.matchedRow}>
+                <Text style={[s.matched, { flexShrink: 1 }]}>＋ New food: “{capitalize(query)}”</Text>
+                <Pressable
+                  onPress={() => {
+                    setCustom(false);
+                    setManual(false);
+                    setShowSuggestions(true);
+                  }}
+                  hitSlop={8}
+                >
+                  <Text style={s.forget}>Undo</Text>
+                </Pressable>
+              </View>
             )}
             {guessed && suggestions.length > 0 && <Text style={s.hint}>Not right? Pick another below.</Text>}
 
             {suggestions.length > 0 && <View style={s.suggestions}>{suggestions.map(foodRow)}</View>}
+
+            {showSuggestions && !custom && query.length >= 2 && (!food || guessed) && (
+              <Pressable onPress={addNew} style={s.onlineBtn} hitSlop={6}>
+                <Text style={s.link}>＋ Add “{capitalize(query)}” as a new food</Text>
+              </Pressable>
+            )}
 
             {showSuggestions && query.length >= 3 && !onlineForQuery && (
               <Pressable onPress={runOnline} style={s.onlineBtn} hitSlop={6}>
@@ -464,7 +537,9 @@ export function EntryForm({ visible, editing, defaultMeal, foods, dayLabel, onSa
                 </View>
                 {!food && query !== '' && (
                   <Text style={s.hint}>
-                    Not found. Try “Search online”, or enter the calories once and they’ll be remembered.
+                    {custom
+                      ? 'Enter the values from the label (leave any you don’t know blank). They’ll be remembered.'
+                      : 'Not found. Try “Search online”, or enter the values once and they’ll be remembered.'}
                   </Text>
                 )}
               </>
@@ -533,6 +608,8 @@ const styles = (t: Theme) =>
     },
     matched: { color: t.accent, fontSize: 14, fontWeight: '600', marginTop: 6 },
     matchedSource: { color: t.muted, fontWeight: '400', fontSize: 13 },
+    matchedRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10 },
+    forget: { color: t.danger, fontSize: 13, fontWeight: '600' },
     row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     amountInput: { width: 68, textAlign: 'center' },
     chip: {

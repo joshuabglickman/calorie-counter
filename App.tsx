@@ -403,6 +403,13 @@ function Main() {
         dayLabel={formatDay(day)}
         onSave={saveEntry}
         onDelete={deleteEntry}
+        onForget={(name) =>
+          setData((prev) => {
+            const foods = { ...prev.foods };
+            delete foods[normalize(name)];
+            return { ...prev, foods };
+          })
+        }
         onClose={() => {
           setFormOpen(false);
           setEditing(null);
