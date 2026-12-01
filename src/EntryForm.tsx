@@ -13,7 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { normalize } from './foodDb';
+import { kcalPerOz, normalize } from './foodDb';
 import { FoodOption, findExact, mineOptions, parseQuery, resolve, searchFoods, startUnit } from './foodSearch';
 import { OnlineError, searchOnline } from './online';
 import {
@@ -74,6 +74,7 @@ function perLabel(unit: Unit): string {
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** A typed nutrient value: undefined when left blank, NaN when not a number. */
 function optNumber(text: string): number | undefined {
@@ -122,6 +123,8 @@ export function EntryForm({
   const [picked, setPicked] = useState<FoodOption | null>(null);
   /** "Add as a new food": use the typed name and values, don't match anything. */
   const [custom, setCustom] = useState(false);
+  /** Typed "1 serving = X oz"; null shows the food's own serving size. */
+  const [ozEdit, setOzEdit] = useState<string | null>(null);
   const [online, setOnline] = useState<OnlineState>({ status: 'idle' });
   const lastFood = useRef<string | null>(null);
   const amountRef = useRef<TextInputInstance>(null);
@@ -135,6 +138,7 @@ export function EntryForm({
     setOnline({ status: 'idle' });
     setPicked(null);
     setCustom(false);
+    setOzEdit(null);
     setMeal(editing ? entryMeal(editing) : defaultMeal);
     if (editing) {
       const f = findExact(editing.name, mine);
@@ -187,8 +191,24 @@ export function EntryForm({
   const { food, parsed, guessed } = resolved;
 
   const useList = !!food && !manual;
+  // Serving size in oz: the food's own (kcal per serving / kcal per oz), or what was typed.
+  const baseOzKcal = food ? kcalPerOz(food.units) : null;
+  const baseServingOz = food?.units.serving && baseOzKcal ? food.units.serving / baseOzKcal : null;
+  const ozText = ozEdit ?? (baseServingOz ? String(round2(baseServingOz)) : '');
+  const servingOz = optNumber(ozText);
+  const ozBad = servingOz !== undefined && !(servingOz > 0);
+  const ozChanged =
+    ozEdit !== null && !ozBad && servingOz !== undefined && Math.abs(servingOz - (baseServingOz ?? 0)) >= 0.005;
+  // The food's units with the typed serving size applied: a known weight sets the
+  // serving's calories; otherwise the serving's calories give the oz.
+  const listUnits = useMemo(() => {
+    if (!food || !ozChanged || servingOz === undefined) return food?.units ?? {};
+    if (baseOzKcal) return { ...food.units, oz: food.units.oz ?? round2(baseOzKcal), serving: round1(baseOzKcal * servingOz) };
+    if (food.units.serving) return { ...food.units, oz: round2(food.units.serving / servingOz) };
+    return food.units;
+  }, [food, ozChanged, servingOz, baseOzKcal]);
   const unitChoices = useList
-    ? Object.keys(food.units)
+    ? Object.keys(listUnits)
     : food
       ? [...new Set([...Object.keys(food.units), ...UNITS])]
       : UNITS;
@@ -213,6 +233,7 @@ export function EntryForm({
     // A different food was recognized: start from its usual portion.
     lastFood.current = f?.name ?? null;
     setManual(false);
+    setOzEdit(null);
     if (f) {
       setAmount(fmt(p.amount ?? 1));
       setUnit(startUnit(f, p));
@@ -237,6 +258,7 @@ export function EntryForm({
     setPicked(f);
     setName(f.name);
     setManual(false);
+    setOzEdit(null);
     setShowSuggestions(false);
     lastFood.current = f.name;
     setAmount(fmt(p.amount ?? 1));
@@ -248,6 +270,7 @@ export function EntryForm({
     setCustom(true);
     setPicked(null);
     setManual(true);
+    setOzEdit(null);
     setShowSuggestions(false);
     lastFood.current = null;
     setKcalText('');
@@ -294,7 +317,7 @@ export function EntryForm({
   };
 
   const amountNum = parseNumber(amount);
-  const kcalPer = useList ? food.units[effUnit] : parseNumber(kcalText);
+  const kcalPer = useList ? listUnits[effUnit] : parseNumber(kcalText);
   // A guessed food that gets adjusted is really a different food: keep the name that was typed.
   const keepTyped = !food || (manual && guessed);
   const entryName = keepTyped ? capitalize(query) : food.name;
@@ -303,7 +326,8 @@ export function EntryForm({
   const proteinU = optNumber(proteinText);
   const sodiumU = optNumber(sodiumText);
   const nutrientsOk = useList || [carbsU, proteinU, sodiumU].every((v) => v === undefined || v >= 0);
-  const valid = entryName !== '' && amountNum > 0 && kcalPer >= 0 && !Number.isNaN(kcalPer) && nutrientsOk;
+  const valid =
+    entryName !== '' && amountNum > 0 && kcalPer >= 0 && !Number.isNaN(kcalPer) && nutrientsOk && !ozBad;
   const total = valid ? calcCalories(amountNum, effUnit, kcalPer) : null;
   const factor = amountNum / unitBasis(effUnit);
   // Nutrients per kcal: from the list, or from what was typed.
@@ -328,8 +352,14 @@ export function EntryForm({
     if (!valid) return;
     let remember: EntryDraft['remember'] = null;
     const per = { carbsPerKcal: carbsPer, proteinPerKcal: proteinPer, sodiumPerKcal: sodiumPer };
-    if (!useList) remember = { units: { [effUnit]: kcalPer }, countUnit: null, ...per };
-    else if (food.source === 'online') remember = { units: food.units, countUnit: food.countUnit, ...per };
+    if (!useList) {
+      const units: Record<string, number> = { [effUnit]: kcalPer };
+      if (effUnit === 'serving' && servingOz !== undefined && servingOz > 0 && kcalPer > 0)
+        units.oz = round2(kcalPer / servingOz);
+      remember = { units, countUnit: null, ...per };
+    } else if (food.source === 'online' || ozChanged) {
+      remember = { units: listUnits, countUnit: food.countUnit, ...per };
+    }
     onSave({
       meal,
       name: entryName,
@@ -487,7 +517,7 @@ export function EntryForm({
             {useList ? (
               <View style={s.perRow}>
                 <Text style={s.perText}>
-                  ≈ {fmt(Math.round(food.units[effUnit] * 10) / 10)} kcal per {perLabel(effUnit)}
+                  ≈ {fmt(round1(listUnits[effUnit]))} kcal per {perLabel(effUnit)}
                 </Text>
                 <Pressable onPress={startAdjust} hitSlop={10}>
                   <Text style={s.link}>Adjust values</Text>
@@ -540,6 +570,32 @@ export function EntryForm({
                     {custom
                       ? 'Enter the values from the label (leave any you don’t know blank). They’ll be remembered.'
                       : 'Not found. Try “Search online”, or enter the values once and they’ll be remembered.'}
+                  </Text>
+                )}
+              </>
+            )}
+
+            {(effUnit === 'serving' || (useList && !('serving' in food.units) && baseOzKcal)) && (
+              <>
+                <View style={[s.row, { marginTop: 10 }]}>
+                  <Text style={s.perText}>1 serving =</Text>
+                  <TextInput
+                    style={[s.input, s.ozInput, ozBad && { borderColor: t.danger }]}
+                    value={ozText}
+                    onChangeText={setOzEdit}
+                    keyboardType="decimal-pad"
+                    placeholder="?"
+                    placeholderTextColor={t.muted}
+                    selectTextOnFocus
+                    returnKeyType="done"
+                  />
+                  <Text style={s.perText}>oz</Text>
+                </View>
+                {ozChanged && (
+                  <Text style={s.hint}>
+                    {useList && baseOzKcal
+                      ? `Calories per serving updated; saved to your foods.`
+                      : `Saved with this food, so you can also log it in oz.`}
                   </Text>
                 )}
               </>
@@ -612,6 +668,7 @@ const styles = (t: Theme) =>
     forget: { color: t.danger, fontSize: 13, fontWeight: '600' },
     row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     amountInput: { width: 68, textAlign: 'center' },
+    ozInput: { width: 70, paddingVertical: 5, textAlign: 'center' },
     chip: {
       paddingHorizontal: 12,
       paddingVertical: 7,

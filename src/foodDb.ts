@@ -291,8 +291,16 @@ export type DbFood = {
   tier: 0 | 1;
 };
 
-const OZ_G = 28.35;
-const FL_OZ_ML = 29.57;
+export const OZ_G = 28.35;
+export const FL_OZ_ML = 29.57;
+
+/** kcal per oz (fl oz for drinks) from a food's units, or null when its weight isn't known. */
+export function kcalPerOz(units: Record<string, number>): number | null {
+  if (units.oz > 0) return units.oz;
+  if (units.g > 0) return (units.g * OZ_G) / 100;
+  if (units.ml > 0) return (units.ml * FL_OZ_ML) / 100;
+  return null;
+}
 const MEASURES = new Set(['cup', 'tbsp', 'tsp', 'fl oz', 'oz', 'g', 'ml', 'serving']);
 const PREFERRED_DEFAULT = ['medium', 'regular'];
 
