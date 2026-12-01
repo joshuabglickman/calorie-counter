@@ -97,7 +97,8 @@ function matchWord(q: string, isLast: boolean): Map<string, number> {
 
 const AVOID = new Set(['baby', 'infant', 'toddler', 'formula']);
 
-type Scored = { food: FoodOption; score: number };
+/** lastHit: the food contains the query's last word, usually the main one ("low sodium *electrolyte*"). */
+type Scored = { food: FoodOption; score: number; lastHit: boolean };
 
 /** Each query word a food doesn't contain adds this much (so "extra virgin olive oil" still finds olive oil). */
 const MISSING_WORD = 1.5;
@@ -117,10 +118,13 @@ function searchDb(qWords: string[]): Scored[] {
   const known = matches.filter((m) => m.size > 0).length;
   if (known === 0) return [];
   const needed = Math.max(1, Math.ceil(known / 2));
+  // Foods with the last (main) word always qualify, even if they miss the describing words.
+  const lastIds = new Set<number>();
+  for (const w of matches[matches.length - 1].keys()) for (const id of WORD_MAP.get(w) ?? []) lastIds.add(id);
 
   const results: Scored[] = [];
   for (const [id, count] of hits) {
-    if (count < needed) continue;
+    if (count < needed && !lastIds.has(id)) continue;
     const entry = DB_INDEX[id];
     let score = 0;
     let inName = 0;
@@ -146,7 +150,7 @@ function searchDb(qWords: string[]): Scored[] {
     if (entry.nameWords.includes('raw')) score += 0.15;
     if (entry.tier === 0) score -= 0.5;
     if (matches[0].has(entry.nameWords[0])) score -= 0.3;
-    results.push({ food: entry.food, score });
+    results.push({ food: entry.food, score, lastHit: lastIds.has(id) });
   }
   return results.sort((a, b) => a.score - b.score || a.food.name.length - b.food.name.length);
 }
@@ -191,27 +195,34 @@ function searchMine(qWords: string[], mine: FoodOption[]): Scored[] {
       }
       score += best;
     }
-    if (score < Infinity) out.push({ food: f, score: score + 0.12 * Math.max(0, fw.length - qWords.length) - 1 });
+    // Every word matched, so the last one did too.
+    if (score < Infinity)
+      out.push({ food: f, score: score + 0.12 * Math.max(0, fw.length - qWords.length) - 1, lastHit: true });
   }
   return out;
 }
 
 // ---------- Public API ----------
 
-export function searchFoods(query: string, mine: FoodOption[], limit = 6): FoodOption[] {
+function rank(query: string, mine: FoodOption[], limit: number): Scored[] {
   const qWords = words(query);
-  if (qWords.length === 0) return mine.slice(0, limit);
+  if (qWords.length === 0) return mine.slice(0, limit).map((food) => ({ food, score: 0, lastHit: true }));
   const all = [...searchMine(qWords, mine), ...searchDb(qWords)];
   const seen = new Set<string>();
-  const out: FoodOption[] = [];
-  for (const r of all.sort((a, b) => a.score - b.score)) {
+  const out: Scored[] = [];
+  // Foods with the main word first, then by score.
+  for (const r of all.sort((a, b) => Number(b.lastHit) - Number(a.lastHit) || a.score - b.score)) {
     const key = normalize(r.food.name);
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push(r.food);
+    out.push(r);
     if (out.length >= limit) break;
   }
   return out;
+}
+
+export function searchFoods(query: string, mine: FoodOption[], limit = 6): FoodOption[] {
+  return rank(query, mine, limit).map((r) => r.food);
 }
 
 /** Exact match on a food's name or alias: the user's foods, then the hand-picked list, then USDA. */
@@ -345,8 +356,11 @@ export function resolve(text: string, mine: FoodOption[]): Resolved {
   const exact = findExact(parsed.query, mine);
   if (exact) return { food: exact, parsed, guessed: false };
   if (parsed.query.replace(/\s/g, '').length < 3) return { food: null, parsed, guessed: false };
-  const [best] = searchFoods(parsed.query, mine, 1);
-  return { food: best ?? null, parsed, guessed: !!best };
+  // Only guess when the best match has the main word; "low sodium electrolyte" must not
+  // turn into low sodium popcorn. Otherwise the suggestions are shown to pick from.
+  const [best] = rank(parsed.query, mine, 1);
+  if (!best?.lastHit) return { food: null, parsed, guessed: false };
+  return { food: best.food, parsed, guessed: true };
 }
 
 /** Picks the unit to start with for a food, given what the user typed. */
