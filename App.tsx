@@ -17,6 +17,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppVersion } from './src/AppVersion';
+import { CopyMealModal } from './src/CopyMeal';
 import { exportBackup, pickBackup, saveBackupToFolder } from './src/backup';
 import { addDays, formatDay, todayKey } from './src/dates';
 import { EntryDraft, EntryForm } from './src/EntryForm';
@@ -91,6 +92,7 @@ function Main() {
   const [goalOpen, setGoalOpen] = useState<null | GoalKey>(null);
   const [glucoseOpen, setGlucoseOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [copyMeal, setCopyMeal] = useState<Meal | null>(null);
   const cols = COLS.filter((c) => shown(data.display.columns, c.key));
 
   useEffect(() => {
@@ -219,6 +221,20 @@ function Main() {
     setEditing(null);
   }, []);
 
+  /** Adds copies of earlier entries to the day being viewed, under the given meal. */
+  const copyEntries = (items: Entry[], meal: Meal) => {
+    const now = Date.now();
+    setData((prev) => ({
+      ...prev,
+      entries: [
+        ...prev.entries,
+        // createdAt keeps the copied items in their original order.
+        ...items.map((e, i) => ({ ...e, id: newId(), date: day, meal, createdAt: now + i })),
+      ],
+    }));
+    setCopyMeal(null);
+  };
+
   const openAdd = (meal?: Meal) => {
     setAddMeal(meal ?? mealForTime(new Date()));
     setEditing(null);
@@ -334,6 +350,14 @@ function Main() {
                   </Text>
                 </Pressable>
                 <Pressable
+                  onPress={() => setCopyMeal(section.key)}
+                  hitSlop={8}
+                  style={s.mealCopy}
+                  accessibilityLabel={`Copy ${section.label} from another day`}
+                >
+                  <Text style={s.mealCopyText}>Copy</Text>
+                </Pressable>
+                <Pressable
                   onPress={() => openAdd(section.key)}
                   hitSlop={10}
                   style={s.mealAdd}
@@ -414,6 +438,15 @@ function Main() {
           setFormOpen(false);
           setEditing(null);
         }}
+      />
+
+      <CopyMealModal
+        visible={copyMeal !== null}
+        day={day}
+        meal={copyMeal ?? 'breakfast'}
+        entries={data.entries}
+        onClose={() => setCopyMeal(null)}
+        onCopy={(items) => copyMeal && copyEntries(items, copyMeal)}
       />
 
       <WeightModal
@@ -996,6 +1029,8 @@ const styles = (t: Theme) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
+    mealCopy: { height: 22, borderRadius: 11, paddingHorizontal: 8, backgroundColor: t.chip, justifyContent: 'center' },
+    mealCopyText: { color: t.accent, fontSize: 12, fontWeight: '700' },
     mealAddText: { color: t.accent, fontSize: 14, fontWeight: '700', lineHeight: 16 },
     entry: {
       flexDirection: 'row',
