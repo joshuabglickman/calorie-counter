@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   FlatList,
   SectionList,
   KeyboardAvoidingView,
@@ -51,6 +52,7 @@ import {
   WeightUnit,
 } from './src/storage';
 import { Theme, useTheme } from './src/theme';
+import { useMealDrag } from './src/useMealDrag';
 
 export default function App() {
   return (
@@ -235,6 +237,18 @@ function Main() {
     setCopyMeal(null);
   };
 
+  const listRef = useRef<SectionList<Entry, (typeof sections)[number]>>(null);
+  const { dragging, ghostY, startDrag, setListNode, setHeaderNode, setContentHeight, dragHandlers } = useMealDrag({
+    scrollTo: (y) => listRef.current?.getScrollResponder()?.scrollTo({ y, animated: false }),
+    onDrop: (entry, meal) =>
+      setData((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) => (e.id === entry.id ? { ...e, meal } : e)),
+      })),
+  });
+  /** The meal a dragged food would move to, if it's over a different one. */
+  const dropMeal = dragging && dragging.over !== entryMeal(dragging.entry) ? dragging.over : null;
+
   const openAdd = (meal?: Meal) => {
     setAddMeal(meal ?? mealForTime(new Date()));
     setEditing(null);
@@ -328,84 +342,110 @@ function Main() {
               ))}
             </View>
           )}
-          <SectionList
-            sections={sections}
-            keyExtractor={(e) => e.id}
-            stickySectionHeadersEnabled={false}
-            contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: insets.bottom + 80 }}
-            renderSectionHeader={({ section }) => (
-              <View style={s.mealHeader}>
-                <Pressable
-                  onPress={() => toggleMeal(section.key)}
-                  hitSlop={6}
-                  style={s.mealToggle}
-                  accessibilityLabel={`${section.isCollapsed ? 'Expand' : 'Collapse'} ${section.label}`}
+          <View ref={setListNode} style={s.list} {...dragHandlers}>
+            <SectionList
+              ref={listRef}
+              scrollEnabled={!dragging}
+              // A dragged row must stay mounted while the list scrolls, or its touch is lost.
+              removeClippedSubviews={false}
+              onContentSizeChange={(_w, h) => setContentHeight(h)}
+              sections={sections}
+              keyExtractor={(e) => e.id}
+              stickySectionHeadersEnabled={false}
+              contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: insets.bottom + 80 }}
+              renderSectionHeader={({ section }) => (
+                <View
+                  ref={(node) => setHeaderNode(section.key, node)}
+                  style={[s.mealHeader, dropMeal === section.key && s.mealHeaderDrop]}
                 >
-                  <Text style={s.mealChevron}>{section.isCollapsed ? '▸' : '▾'}</Text>
-                  <Text style={s.mealTitle} numberOfLines={1}>
-                    {section.label}
-                    {section.isCollapsed && section.count > 0 && (
-                      <Text style={s.mealCount}>{`  ${section.count} item${section.count === 1 ? '' : 's'}`}</Text>
-                    )}
+                  <Pressable
+                    onPress={() => toggleMeal(section.key)}
+                    hitSlop={6}
+                    style={s.mealToggle}
+                    accessibilityLabel={`${section.isCollapsed ? 'Expand' : 'Collapse'} ${section.label}`}
+                  >
+                    <Text style={s.mealChevron}>{section.isCollapsed ? '▸' : '▾'}</Text>
+                    <Text style={[s.mealTitle, dropMeal === section.key && { color: t.accent }]} numberOfLines={1}>
+                      {section.label}
+                      {section.isCollapsed && section.count > 0 && (
+                        <Text style={s.mealCount}>{`  ${section.count} item${section.count === 1 ? '' : 's'}`}</Text>
+                      )}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setCopyMeal(section.key)}
+                    hitSlop={8}
+                    style={s.mealCopy}
+                    accessibilityLabel={`Copy ${section.label} from another day`}
+                  >
+                    <Text style={s.mealCopyText}>Copy</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => openAdd(section.key)}
+                    hitSlop={10}
+                    style={s.mealAdd}
+                    accessibilityLabel={`Add to ${section.label}`}
+                  >
+                    <Text style={s.mealAddText}>＋</Text>
+                  </Pressable>
+                  {cols.map((c) => (
+                    <Text key={c.key} style={[s.mealTotal, s[c.width]]}>
+                      {section.count ? c.fmt(section) : ''}
+                    </Text>
+                  ))}
+                </View>
+              )}
+              renderItem={({ item, index, section }) => (
+                <Pressable
+                  onPress={() => openEdit(item)}
+                  onLongPress={(e) => startDrag(item, e)}
+                  delayLongPress={300}
+                  accessibilityHint="Tap to edit. Hold and drag to move to another meal."
+                  style={({ pressed }) => [
+                    s.entry,
+                    index === 0 && s.entryFirst,
+                    index === section.data.length - 1 && s.entryLast,
+                    pressed && { opacity: 0.6 },
+                    dropMeal === section.key && { backgroundColor: t.chip },
+                    dragging?.entry.id === item.id && { opacity: 0.35 },
+                  ]}
+                >
+                  <Text style={s.entryName} numberOfLines={1}>
+                    {item.name}
+                    <Text style={s.entryMeta}> {formatAmount(item.amount, item.unit)}</Text>
                   </Text>
+                  {cols.map((c) => (
+                    <Text key={c.key} style={[c.key === 'kcal' ? s.entryKcal : s.entryCarbs, s[c.width]]}>
+                      {c.fmt(item)}
+                    </Text>
+                  ))}
                 </Pressable>
-                <Pressable
-                  onPress={() => setCopyMeal(section.key)}
-                  hitSlop={8}
-                  style={s.mealCopy}
-                  accessibilityLabel={`Copy ${section.label} from another day`}
-                >
-                  <Text style={s.mealCopyText}>Copy</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => openAdd(section.key)}
-                  hitSlop={10}
-                  style={s.mealAdd}
-                  accessibilityLabel={`Add to ${section.label}`}
-                >
-                  <Text style={s.mealAddText}>＋</Text>
-                </Pressable>
-                {cols.map((c) => (
-                  <Text key={c.key} style={[s.mealTotal, s[c.width]]}>
-                    {section.count ? c.fmt(section) : ''}
-                  </Text>
-                ))}
-              </View>
-            )}
-            renderItem={({ item, index, section }) => (
-              <Pressable
-                onPress={() => openEdit(item)}
-                style={({ pressed }) => [
-                  s.entry,
-                  index === 0 && s.entryFirst,
-                  index === section.data.length - 1 && s.entryLast,
-                  pressed && { opacity: 0.6 },
-                ]}
-              >
+              )}
+              ListFooterComponent={
+                dayEntries.length === 0 ? (
+                  <Text style={s.empty}>Nothing logged {isToday ? 'yet today' : 'this day'}.</Text>
+                ) : undefined
+              }
+            />
+            {dragging && (
+              <Animated.View pointerEvents="none" style={[s.ghost, { transform: [{ translateY: ghostY }] }]}>
                 <Text style={s.entryName} numberOfLines={1}>
-                  {item.name}
-                  <Text style={s.entryMeta}> {formatAmount(item.amount, item.unit)}</Text>
+                  {dragging.entry.name}
+                  <Text style={s.entryMeta}> {formatAmount(dragging.entry.amount, dragging.entry.unit)}</Text>
                 </Text>
-                {cols.map((c) => (
-                  <Text key={c.key} style={[c.key === 'kcal' ? s.entryKcal : s.entryCarbs, s[c.width]]}>
-                    {c.fmt(item)}
-                  </Text>
-                ))}
-              </Pressable>
+                {dropMeal && <Text style={s.ghostMeal}>→ {MEALS.find((m) => m.key === dropMeal)?.label}</Text>}
+              </Animated.View>
             )}
-            ListFooterComponent={
-              dayEntries.length === 0 ? (
-                <Text style={s.empty}>Nothing logged {isToday ? 'yet today' : 'this day'}.</Text>
-              ) : undefined
-            }
-          />
+          </View>
 
-          <Pressable
-            onPress={() => openAdd()}
-            style={({ pressed }) => [s.fab, { bottom: insets.bottom + 16 }, pressed && { opacity: 0.85 }]}
-          >
-            <Text style={s.fabText}>＋ Add food</Text>
-          </Pressable>
+          {!dragging && (
+            <Pressable
+              onPress={() => openAdd()}
+              style={({ pressed }) => [s.fab, { bottom: insets.bottom + 16 }, pressed && { opacity: 0.85 }]}
+            >
+              <Text style={s.fabText}>＋ Add food</Text>
+            </Pressable>
+          )}
         </>
       ) : (
         <History
@@ -993,6 +1033,29 @@ const styles = (t: Theme) =>
       paddingBottom: 2,
       gap: 8,
     },
+    mealHeaderDrop: { backgroundColor: t.chip, borderRadius: 8 },
+    list: { flex: 1 },
+    ghost: {
+      position: 'absolute',
+      top: 0,
+      left: 12,
+      right: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: t.card,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: t.accent,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      shadowColor: '#000',
+      shadowOpacity: 0.2,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 3 },
+      elevation: 6,
+    },
+    ghostMeal: { fontSize: 13, fontWeight: '700', color: t.accent },
     mealToggle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
     mealChevron: { width: 12, fontSize: 12, color: t.muted, textAlign: 'center' },
     mealCount: { fontSize: 11, fontWeight: '500', color: t.muted, textTransform: 'none', letterSpacing: 0 },
