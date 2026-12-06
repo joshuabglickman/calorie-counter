@@ -79,6 +79,26 @@ const COLS: { key: Column; header: string; width: ColStyle; fmt: (n: Nums) => st
 ];
 type Col = (typeof COLS)[number];
 
+/** Saves a food from the form to the user's foods, if it should be. */
+function rememberFood(foods: Data['foods'], draft: EntryDraft, newUses: number): Data['foods'] {
+  // Foods from the built-in lists are looked up again next time; only typed
+  // calories and online picks are saved.
+  if (!draft.remember) return foods;
+  const key = normalize(draft.name);
+  return {
+    ...foods,
+    [key]: {
+      name: draft.name,
+      amount: draft.amount,
+      unit: draft.unit,
+      kcalPer: draft.kcalPer,
+      ...draft.remember,
+      lastUsed: Date.now(),
+      uses: (foods[key]?.uses ?? 0) + newUses,
+    },
+  };
+}
+
 function Main() {
   const t = useTheme();
   const s = useMemo(() => styles(t), [t]);
@@ -184,7 +204,7 @@ function Main() {
   const saveEntry = useCallback(
     (draft: EntryDraft) => {
       const kcal = calcCalories(draft.amount, draft.unit, draft.kcalPer);
-      const { remember, carbs, protein, sodium, ...fields } = draft;
+      const { remember: _remember, carbs, protein, sodium, ...fields } = draft;
       setData((prev) => {
         const entries = editing
           ? prev.entries.map((e) => (e.id === editing.id ? { ...e, ...fields, kcal, carbs, protein, sodium } : e))
@@ -192,25 +212,7 @@ function Main() {
               ...prev.entries,
               { ...fields, kcal, carbs, protein, sodium, id: newId(), date: day, createdAt: Date.now() },
             ];
-        // Foods from the built-in lists are looked up again next time; only typed
-        // calories and online picks are saved.
-        if (!remember) return { ...prev, entries };
-        const key = normalize(fields.name);
-        const existing = prev.foods[key];
-        const foods = {
-          ...prev.foods,
-          [key]: {
-            ...fields,
-            units: remember.units,
-            countUnit: remember.countUnit,
-            carbsPerKcal: remember.carbsPerKcal,
-            proteinPerKcal: remember.proteinPerKcal,
-            sodiumPerKcal: remember.sodiumPerKcal,
-            lastUsed: Date.now(),
-            uses: (existing?.uses ?? 0) + (editing ? 0 : 1),
-          },
-        };
-        return { ...prev, entries, foods };
+        return { ...prev, entries, foods: rememberFood(prev.foods, draft, editing ? 0 : 1) };
       });
       setFormOpen(false);
       setEditing(null);
@@ -223,6 +225,13 @@ function Main() {
     setFormOpen(false);
     setEditing(null);
   }, []);
+
+  const forgetFood = (name: string) =>
+    setData((prev) => {
+      const foods = { ...prev.foods };
+      delete foods[normalize(name)];
+      return { ...prev, foods };
+    });
 
   /** Adds a favorite's foods to the day being viewed, under the given meal. */
   const addFavorite = (items: FavoriteItem[], meal: Meal) => {
@@ -487,13 +496,7 @@ function Main() {
         dayLabel={formatDay(day)}
         onSave={saveEntry}
         onDelete={deleteEntry}
-        onForget={(name) =>
-          setData((prev) => {
-            const foods = { ...prev.foods };
-            delete foods[normalize(name)];
-            return { ...prev, foods };
-          })
-        }
+        onForget={forgetFood}
         onClose={() => {
           setFormOpen(false);
           setEditing(null);
@@ -505,6 +508,9 @@ function Main() {
         mealLabel={MEALS.find((m) => m.key === favMeal)?.label ?? ''}
         mealEntries={dayEntries.filter((e) => entryMeal(e) === favMeal)}
         favorites={data.favorites}
+        foods={data.foods}
+        onRemember={(draft) => setData((prev) => ({ ...prev, foods: rememberFood(prev.foods, draft, 0) }))}
+        onForget={forgetFood}
         onClose={() => setFavMeal(null)}
         onAdd={(items) => favMeal && addFavorite(items, favMeal)}
         onSave={saveFavorite}

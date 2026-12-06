@@ -52,6 +52,8 @@ type Props = {
   defaultMeal: Meal;
   foods: Record<string, SavedFood>;
   dayLabel: string;
+  /** Editing a food inside a favorite meal: no meal picker, and removing it isn't confirmed. */
+  inFavorite?: boolean;
   onSave: (draft: EntryDraft) => void;
   onDelete: (entry: Entry) => void;
   /** Removes one of the user's saved foods (by name). */
@@ -98,6 +100,7 @@ export function EntryForm({
   defaultMeal,
   foods,
   dayLabel,
+  inFavorite = false,
   onSave,
   onDelete,
   onForget,
@@ -375,6 +378,7 @@ export function EntryForm({
 
   const confirmDelete = () => {
     if (!editing) return;
+    if (inFavorite) return onDelete(editing);
     Alert.alert('Delete entry?', `Remove "${editing.name}" from ${dayLabel.toLowerCase()}?`, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => onDelete(editing) },
@@ -406,22 +410,24 @@ export function EntryForm({
         />
         <View style={[s.sheet, { paddingBottom: insets.bottom + 10 }]}>
           <View style={s.headerRow}>
-            <Text style={s.title}>{editing ? 'Edit entry' : `Add to ${dayLabel.toLowerCase()}`}</Text>
+            <Text style={s.title}>{editing ? (inFavorite ? 'Edit food' : 'Edit entry') : `Add to ${dayLabel.toLowerCase()}`}</Text>
             <Pressable onPress={onClose} hitSlop={12}>
               <Text style={s.link}>Cancel</Text>
             </Pressable>
           </View>
 
-          <View style={s.meals}>
-            {MEALS.map((m) => (
-              <Pressable key={m.key} onPress={() => setMeal(m.key)} style={[s.meal, meal === m.key && s.mealActive]}>
-                <Text style={[s.mealText, meal === m.key && s.mealTextActive]}>{m.label}</Text>
-              </Pressable>
-            ))}
-          </View>
+          {!inFavorite && (
+            <View style={s.meals}>
+              {MEALS.map((m) => (
+                <Pressable key={m.key} onPress={() => setMeal(m.key)} style={[s.meal, meal === m.key && s.mealActive]}>
+                  <Text style={[s.mealText, meal === m.key && s.mealTextActive]}>{m.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
 
           <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 520, flexShrink: 1 }}>
-            <Text style={s.label}>What did you eat?</Text>
+            <Text style={s.label}>{inFavorite ? 'Food' : 'What did you eat?'}</Text>
             <TextInput
               style={s.input}
               value={name}
@@ -622,7 +628,7 @@ export function EntryForm({
 
           {editing && (
             <Pressable onPress={confirmDelete} style={s.deleteBtn} hitSlop={8}>
-              <Text style={s.deleteText}>Delete entry</Text>
+              <Text style={s.deleteText}>{inFavorite ? 'Remove from favorite' : 'Delete entry'}</Text>
             </Pressable>
           )}
         </View>
