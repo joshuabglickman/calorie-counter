@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppVersion } from './AppVersion';
 import { Column, Display, GlucoseUnit, SummaryItem } from './storage';
 import { Theme, useTheme } from './theme';
 
@@ -19,7 +20,7 @@ export const SUMMARY_LABELS: Record<SummaryItem, string> = {
 
 export const shown = (map: Partial<Record<string, boolean>>, key: string) => map[key] !== false;
 
-/** Preferences: which columns and summary items to show, blood sugar unit. */
+/** Preferences: which columns and summary items to show, blood sugar unit. Also app updates. */
 export function SettingsModal({
   visible,
   display,
@@ -86,6 +87,11 @@ export function SettingsModal({
                 </Pressable>
               ))}
             </View>
+          </View>
+
+          <Text style={s.section}>App version</Text>
+          <View style={[s.card, s.row]}>
+            <AppVersion />
           </View>
         </ScrollView>
       </View>

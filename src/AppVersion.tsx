@@ -54,7 +54,7 @@ export function AppVersion() {
 
 const styles = (t: Theme) =>
   StyleSheet.create({
-    row: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, paddingHorizontal: 4 },
-    text: { fontSize: 11, color: t.muted },
-    link: { fontSize: 12, color: t.accent, fontWeight: '600' },
+    row: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
+    text: { fontSize: 13, color: t.muted },
+    link: { fontSize: 14, color: t.accent, fontWeight: '700' },
   });
