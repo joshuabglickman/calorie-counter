@@ -80,6 +80,12 @@ export type Entry = {
   createdAt: number;
 };
 
+/** A food in a favorite meal: an entry without its day, meal and id. */
+export type FavoriteItem = Omit<Entry, 'id' | 'meal' | 'date' | 'createdAt'>;
+
+/** A saved meal that can be added to any day. */
+export type Favorite = { id: string; name: string; items: FavoriteItem[] };
+
 /** A food remembered from past entries, used for quick re-entry. */
 export type SavedFood = {
   name: string;
@@ -99,6 +105,7 @@ export type SavedFood = {
 export type Data = {
   entries: Entry[];
   foods: Record<string, SavedFood>; // keyed by lowercased name
+  favorites: Favorite[];
   goal: number;
   /** Daily carb limit in grams. */
   carbGoal: number;
@@ -164,6 +171,7 @@ const KEY = 'caloriecounter:data:v1';
 export const DEFAULT_DATA: Data = {
   entries: [],
   foods: {},
+  favorites: [],
   goal: 2000,
   carbGoal: 20,
   weights: {},
@@ -188,6 +196,7 @@ export function parseData(parsed: Partial<Data>): Data {
   return {
     entries: Array.isArray(parsed.entries) ? parsed.entries : [],
     foods: parsed.foods ?? {},
+    favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
     goal: typeof parsed.goal === 'number' && parsed.goal > 0 ? parsed.goal : DEFAULT_DATA.goal,
     carbGoal: typeof parsed.carbGoal === 'number' && parsed.carbGoal > 0 ? parsed.carbGoal : DEFAULT_DATA.carbGoal,
     proteinGoal: typeof parsed.proteinGoal === 'number' && parsed.proteinGoal > 0 ? parsed.proteinGoal : undefined,

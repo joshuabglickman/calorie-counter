@@ -18,11 +18,11 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppVersion } from './src/AppVersion';
-import { CopyMealModal } from './src/CopyMeal';
 import { exportBackup, pickBackup, saveBackupToFolder } from './src/backup';
 import { addDays, formatDay, todayKey } from './src/dates';
 import { EntryDraft, EntryForm } from './src/EntryForm';
 import { normalize } from './src/foodDb';
+import { FavoritesModal } from './src/Favorites';
 import { findExact, mineOptions } from './src/foodSearch';
 import { glucoseAverage, GlucoseModal } from './src/Glucose';
 import { SettingsModal, shown } from './src/Settings';
@@ -41,6 +41,7 @@ import {
   DEFAULT_DATA,
   Entry,
   entryMeal,
+  FavoriteItem,
   formatAmount,
   Meal,
   mealForTime,
@@ -94,7 +95,7 @@ function Main() {
   const [goalOpen, setGoalOpen] = useState<null | GoalKey>(null);
   const [glucoseOpen, setGlucoseOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [copyMeal, setCopyMeal] = useState<Meal | null>(null);
+  const [favMeal, setFavMeal] = useState<Meal | null>(null);
   const cols = COLS.filter((c) => shown(data.display.columns, c.key));
 
   useEffect(() => {
@@ -223,18 +224,37 @@ function Main() {
     setEditing(null);
   }, []);
 
-  /** Adds copies of earlier entries to the day being viewed, under the given meal. */
-  const copyEntries = (items: Entry[], meal: Meal) => {
+  /** Adds a favorite's foods to the day being viewed, under the given meal. */
+  const addFavorite = (items: FavoriteItem[], meal: Meal) => {
     const now = Date.now();
     setData((prev) => ({
       ...prev,
       entries: [
         ...prev.entries,
-        // createdAt keeps the copied items in their original order.
+        // createdAt keeps the foods in their saved order.
         ...items.map((e, i) => ({ ...e, id: newId(), date: day, meal, createdAt: now + i })),
       ],
     }));
-    setCopyMeal(null);
+    setFavMeal(null);
+  };
+
+  const saveFavorite = (name: string, items: FavoriteItem[], replaceId?: string) => {
+    const favorite = {
+      id: replaceId ?? newId(),
+      name,
+      // Pick fields, since these come from logged entries with a day, meal and id.
+      items: items.map((e) => ({
+        name: e.name,
+        amount: e.amount,
+        unit: e.unit,
+        kcalPer: e.kcalPer,
+        kcal: e.kcal,
+        carbs: e.carbs,
+        protein: e.protein,
+        sodium: e.sodium,
+      })),
+    };
+    setData((prev) => ({ ...prev, favorites: [...prev.favorites.filter((f) => f.id !== replaceId), favorite] }));
   };
 
   const listRef = useRef<SectionList<Entry, (typeof sections)[number]>>(null);
@@ -373,12 +393,12 @@ function Main() {
                     </Text>
                   </Pressable>
                   <Pressable
-                    onPress={() => setCopyMeal(section.key)}
+                    onPress={() => setFavMeal(section.key)}
                     hitSlop={8}
-                    style={s.mealCopy}
-                    accessibilityLabel={`Copy ${section.label} from another day`}
+                    style={s.mealFav}
+                    accessibilityLabel={`Favorite meals for ${section.label}`}
                   >
-                    <Text style={s.mealCopyText}>Copy</Text>
+                    <Text style={s.mealFavText}>★</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => openAdd(section.key)}
@@ -480,13 +500,15 @@ function Main() {
         }}
       />
 
-      <CopyMealModal
-        visible={copyMeal !== null}
-        day={day}
-        meal={copyMeal ?? 'breakfast'}
-        entries={data.entries}
-        onClose={() => setCopyMeal(null)}
-        onCopy={(items) => copyMeal && copyEntries(items, copyMeal)}
+      <FavoritesModal
+        visible={favMeal !== null}
+        mealLabel={MEALS.find((m) => m.key === favMeal)?.label ?? ''}
+        mealEntries={dayEntries.filter((e) => entryMeal(e) === favMeal)}
+        favorites={data.favorites}
+        onClose={() => setFavMeal(null)}
+        onAdd={(items) => favMeal && addFavorite(items, favMeal)}
+        onSave={saveFavorite}
+        onDelete={(id) => setData((prev) => ({ ...prev, favorites: prev.favorites.filter((f) => f.id !== id) }))}
       />
 
       <WeightModal
@@ -1092,8 +1114,8 @@ const styles = (t: Theme) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-    mealCopy: { height: 22, borderRadius: 11, paddingHorizontal: 8, backgroundColor: t.chip, justifyContent: 'center' },
-    mealCopyText: { color: t.accent, fontSize: 12, fontWeight: '700' },
+    mealFav: { height: 22, borderRadius: 11, paddingHorizontal: 8, backgroundColor: t.chip, justifyContent: 'center' },
+    mealFavText: { color: t.accent, fontSize: 12, fontWeight: '700' },
     mealAddText: { color: t.accent, fontSize: 14, fontWeight: '700', lineHeight: 16 },
     entry: {
       flexDirection: 'row',
