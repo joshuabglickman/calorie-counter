@@ -21,7 +21,7 @@ import { exportBackup, pickBackup, saveBackupToFolder } from './src/backup';
 import { addDays, formatDay, todayKey } from './src/dates';
 import { EntryDraft, EntryForm } from './src/EntryForm';
 import { normalize } from './src/foodDb';
-import { FavoritesModal } from './src/Favorites';
+import { FavoritesModal, FavoritesSettings } from './src/Favorites';
 import { findExact, mineOptions } from './src/foodSearch';
 import { glucoseAverage, GlucoseModal } from './src/Glucose';
 import { SettingsModal, shown } from './src/Settings';
@@ -507,13 +507,9 @@ function Main() {
         mealLabel={MEALS.find((m) => m.key === favMeal)?.label ?? ''}
         mealEntries={dayEntries.filter((e) => entryMeal(e) === favMeal)}
         favorites={data.favorites}
-        foods={data.foods}
-        onRemember={(draft) => setData((prev) => ({ ...prev, foods: rememberFood(prev.foods, draft, 0) }))}
-        onForget={forgetFood}
         onClose={() => setFavMeal(null)}
         onAdd={(items) => favMeal && addFavorite(items, favMeal)}
         onSave={saveFavorite}
-        onDelete={(id) => setData((prev) => ({ ...prev, favorites: prev.favorites.filter((f) => f.id !== id) }))}
       />
 
       <WeightModal
@@ -557,6 +553,16 @@ function Main() {
         visible={settingsOpen}
         display={data.display}
         glucoseUnit={data.glucoseUnit}
+        favoriteMeals={
+          <FavoritesSettings
+            favorites={data.favorites}
+            foods={data.foods}
+            onRemember={(draft) => setData((prev) => ({ ...prev, foods: rememberFood(prev.foods, draft, 0) }))}
+            onForget={forgetFood}
+            onSave={saveFavorite}
+            onDelete={(id) => setData((prev) => ({ ...prev, favorites: prev.favorites.filter((f) => f.id !== id) }))}
+          />
+        }
         onClose={() => setSettingsOpen(false)}
         onChange={(display) => setData((prev) => ({ ...prev, display }))}
         onGlucoseUnit={(glucoseUnit) => setData((prev) => ({ ...prev, glucoseUnit }))}

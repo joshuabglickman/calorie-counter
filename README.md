@@ -25,7 +25,7 @@ Install **Expo Go** on your phone and scan the QR code shown in the terminal (ph
 - Change the amount or unit and the total updates. Tap "Adjust" to override a value; foods with typed calories are
   remembered.
 - Entries are grouped by meal (breakfast, lunch, dinner, snacks) with calorie, net carb, protein and sodium subtotals. Sodium excludes salt added while cooking (USDA recipes list it as an ingredient).
-- Favorite meals: tap ★ on a meal to save what's logged under a name, or to add a saved favorite (all of it or just some foods). Open a favorite and tap Edit to rename it or change its foods.
+- Favorite meals: tap ★ on a meal to save what's logged under a name, or to add a saved favorite (all of it or just some foods). Edit or delete favorites in Settings.
 - Hold a food and drag it to move it to another meal that day.
 - Daily calorie goal and carb limit (default 20 g), both editable; tap an entry to edit or delete it.
 - Daily weight log (lb or kg) with the change since the last weigh-in.

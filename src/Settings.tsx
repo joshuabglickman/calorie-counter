@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { ReactNode, useMemo } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppVersion } from './AppVersion';
@@ -20,11 +20,12 @@ export const SUMMARY_LABELS: Record<SummaryItem, string> = {
 
 export const shown = (map: Partial<Record<string, boolean>>, key: string) => map[key] !== false;
 
-/** Preferences: which columns and summary items to show, blood sugar unit. Also app updates. */
+/** Preferences: favorite meals, which columns and summary items to show, blood sugar unit. Also app updates. */
 export function SettingsModal({
   visible,
   display,
   glucoseUnit,
+  favoriteMeals,
   onClose,
   onChange,
   onGlucoseUnit,
@@ -32,6 +33,8 @@ export function SettingsModal({
   visible: boolean;
   display: Display;
   glucoseUnit: GlucoseUnit;
+  /** The list of favorite meals to edit. */
+  favoriteMeals: ReactNode;
   onClose: () => void;
   onChange: (display: Display) => void;
   onGlucoseUnit: (unit: GlucoseUnit) => void;
@@ -67,6 +70,9 @@ export function SettingsModal({
           </Pressable>
         </View>
         <ScrollView contentContainerStyle={{ padding: 12, paddingBottom: insets.bottom + 24 }}>
+          <Text style={s.section}>Favorite meals</Text>
+          <View style={s.card}>{favoriteMeals}</View>
+
           <Text style={s.section}>Columns in the food list</Text>
           <View style={s.card}>
             {toggles(COLUMN_LABELS, display.columns, (columns) => onChange({ ...display, columns }))}

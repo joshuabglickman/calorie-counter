@@ -10,36 +10,34 @@ type Props = {
   /** What's logged for that meal now, which can be saved as a favorite. */
   mealEntries: Entry[];
   favorites: Favorite[];
-  foods: Record<string, SavedFood>;
-  /** Saves a food typed while editing a favorite to the user's foods. */
-  onRemember: (draft: EntryDraft) => void;
-  onForget: (name: string) => void;
   onClose: () => void;
   /** Adds a favorite's foods to the meal. */
   onAdd: (items: FavoriteItem[]) => void;
   /** Saves a favorite, replacing the one with replaceId if given. */
   onSave: (name: string, items: FavoriteItem[], replaceId?: string) => void;
+};
+
+type EditProps = Pick<Props, 'favorites' | 'onSave'> & {
+  foods: Record<string, SavedFood>;
+  /** Saves a food typed while editing a favorite to the user's foods. */
+  onRemember: (draft: EntryDraft) => void;
+  onForget: (name: string) => void;
   onDelete: (id: string) => void;
 };
+
+const byName = (favorites: Favorite[]) => [...favorites].sort((a, b) => a.name.localeCompare(b.name));
 
 /** Adds a favorite meal to the day being viewed, or saves what's logged as a new favorite. */
 export function FavoritesModal({ visible, ...props }: Props & { visible: boolean }) {
   const t = useTheme();
   const s = useMemo(() => styles(t), [t]);
-  const [editing, setEditing] = useState(false);
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={() => (editing ? setEditing(false) : props.onClose())}
-    >
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={props.onClose}>
       <KeyboardAvoidingView behavior="padding" style={s.backdrop}>
-        {/* A stray tap outside shouldn't throw away edits. */}
-        <Pressable style={StyleSheet.absoluteFill} onPress={props.onClose} disabled={editing} />
+        <Pressable style={StyleSheet.absoluteFill} onPress={props.onClose} />
         {/* Unmounted while closed, so it always opens on the list. */}
         <View style={s.dialog}>
-          <Content {...props} editing={editing} setEditing={setEditing} />
+          <Content {...props} />
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -49,12 +47,7 @@ export function FavoritesModal({ visible, ...props }: Props & { visible: boolean
 const totalKcal = (items: FavoriteItem[]) => items.reduce((sum, e) => sum + e.kcal, 0);
 const countLabel = (n: number) => `${n} item${n === 1 ? '' : 's'}`;
 
-function Content({
-  editing,
-  setEditing,
-  ...props
-}: Props & { editing: boolean; setEditing: (editing: boolean) => void }) {
-  const { mealLabel, mealEntries, favorites, onClose, onAdd, onSave, onDelete } = props;
+function Content({ mealLabel, mealEntries, favorites, onClose, onAdd, onSave }: Props) {
   const t = useTheme();
   const s = useMemo(() => styles(t), [t]);
 
@@ -64,7 +57,7 @@ function Content({
   /** Positions of unticked foods. */
   const [skipped, setSkipped] = useState<number[]>([]);
 
-  const sorted = useMemo(() => [...favorites].sort((a, b) => a.name.localeCompare(b.name)), [favorites]);
+  const sorted = useMemo(() => byName(favorites), [favorites]);
 
   const open = (next: typeof view) => {
     setSkipped([]);
@@ -119,26 +112,6 @@ function Content({
     );
   }
 
-  if (editing && view !== 'save') {
-    return (
-      <EditFavorite
-        {...props}
-        favorite={view}
-        onCancel={() => setEditing(false)}
-        onSave={(name, items) => {
-          onSave(name, items, view.id);
-          setEditing(false);
-          open({ ...view, name, items });
-        }}
-        onDelete={(id) => {
-          onDelete(id);
-          setEditing(false);
-          open('list');
-        }}
-      />
-    );
-  }
-
   const saving = view === 'save';
   const items: FavoriteItem[] = saving ? mealEntries : view.items;
   const picked = items.filter((_, i) => !skipped.includes(i));
@@ -154,16 +127,9 @@ function Content({
 
   return (
     <>
-      <View style={s.titleRow}>
-        <Text style={[s.title, { flex: 1 }]} numberOfLines={2}>
-          {saving ? `Save ${mealLabel} as a favorite` : view.name}
-        </Text>
-        {!saving && (
-          <Pressable onPress={() => setEditing(true)} hitSlop={10} accessibilityLabel={`Edit ${view.name}`}>
-            <Text style={[s.btn, { color: t.accent }]}>Edit</Text>
-          </Pressable>
-        )}
-      </View>
+      <Text style={s.title} numberOfLines={2}>
+        {saving ? `Save ${mealLabel} as a favorite` : view.name}
+      </Text>
       {saving && (
         <TextInput
           style={s.input}
@@ -211,6 +177,64 @@ function Content({
   );
 }
 
+/** The favorite meals in Settings. Tap one to edit or delete it. */
+export function FavoritesSettings({ onSave, onDelete, ...props }: EditProps) {
+  const t = useTheme();
+  const s = useMemo(() => styles(t), [t]);
+  const [editing, setEditing] = useState<Favorite | null>(null);
+  const close = () => setEditing(null);
+
+  return (
+    <>
+      {props.favorites.length === 0 && (
+        <Text style={s.empty}>No favorite meals yet. Tap ★ on a logged meal to save one.</Text>
+      )}
+      {byName(props.favorites).map((f, i) => (
+        <Pressable
+          key={f.id}
+          onPress={() => setEditing(f)}
+          style={({ pressed }) => [s.settingsRow, i > 0 && s.settingsBorder, pressed && { opacity: 0.6 }]}
+          accessibilityRole="button"
+          accessibilityLabel={`Edit ${f.name}`}
+        >
+          <View style={s.favText}>
+            <Text style={s.favName} numberOfLines={1}>
+              {f.name}
+            </Text>
+            <Text style={s.hint} numberOfLines={1}>
+              {countLabel(f.items.length)} · {totalKcal(f.items).toLocaleString()} kcal
+            </Text>
+          </View>
+          <Text style={s.saveBtnText}>Edit</Text>
+        </Pressable>
+      ))}
+
+      <Modal visible={editing !== null} transparent animationType="fade" onRequestClose={close}>
+        {/* Tapping outside does nothing, so a stray tap can't throw away edits. */}
+        <KeyboardAvoidingView behavior="padding" style={s.backdrop}>
+          <View style={s.dialog}>
+            {editing && (
+              <EditFavorite
+                {...props}
+                favorite={editing}
+                onCancel={close}
+                onSave={(name, items) => {
+                  onSave(name, items, editing.id);
+                  close();
+                }}
+                onDelete={() => {
+                  onDelete(editing.id);
+                  close();
+                }}
+              />
+            )}
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    </>
+  );
+}
+
 /** Renames a favorite and changes, adds or removes its foods. Nothing is kept until Save. */
 function EditFavorite({
   favorite,
@@ -221,8 +245,9 @@ function EditFavorite({
   onSave,
   onDelete,
   onCancel,
-}: Pick<Props, 'favorites' | 'foods' | 'onRemember' | 'onForget' | 'onDelete'> & {
+}: Omit<EditProps, 'onSave' | 'onDelete'> & {
   favorite: Favorite;
+  onDelete: () => void;
   onSave: (name: string, items: FavoriteItem[]) => void;
   onCancel: () => void;
 }) {
@@ -269,7 +294,7 @@ function EditFavorite({
       `“${favorite.name}” will be removed from your favorites. Days you logged it stay the same.`,
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Delete', style: 'destructive', onPress: () => onDelete(favorite.id) },
+        { text: 'Delete', style: 'destructive', onPress: onDelete },
       ],
     );
 
@@ -347,7 +372,6 @@ const styles = (t: Theme) =>
     backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', padding: 24 },
     dialog: { backgroundColor: t.card, borderRadius: 18, padding: 18, maxHeight: '85%' },
     title: { fontSize: 17, fontWeight: '700', color: t.text, marginBottom: 6 },
-    titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
     editFood: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
     remove: { fontSize: 15, color: t.muted, paddingHorizontal: 4 },
     input: {
@@ -365,6 +389,8 @@ const styles = (t: Theme) =>
     saveBtnText: { color: t.accent, fontSize: 14, fontWeight: '700' },
     hint: { fontSize: 12, color: t.muted },
     favText: { flex: 1 },
+    settingsRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingVertical: 6 },
+    settingsBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.border },
     list: { flexGrow: 0 },
     item: {
       flexDirection: 'row',
