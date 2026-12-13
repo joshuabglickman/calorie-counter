@@ -19,6 +19,7 @@ import { brokenLimits, kcalPerUnit, remaining, SuggestError, suggestFoods, Sugge
 import { Theme, useTheme } from './theme';
 
 const KEYS_URL = 'https://platform.claude.com/settings/keys';
+const openKeysPage = () => Linking.openURL(KEYS_URL).catch(() => {});
 
 /** The API key and standing food notes. Shown in Settings, and before the first use. */
 export function AiSettingsForm({ ai, onSave }: { ai: AiSettings; onSave: (next: AiSettings) => void }) {
@@ -65,7 +66,7 @@ export function AiSettingsForm({ ai, onSave }: { ai: AiSettings; onSave: (next: 
       {ai.apiKey === '' && (
         <Text style={s.hint}>
           Food ideas come from Claude, which needs your own key. Each request costs a few cents.{' '}
-          <Text style={s.link} onPress={() => Linking.openURL(KEYS_URL).catch(() => {})}>
+          <Text style={s.link} onPress={openKeysPage}>
             Get a key
           </Text>
         </Text>
@@ -137,6 +138,7 @@ function Content({ input, mealLabel, ai, onSaveAi, onAdd }: Props) {
   const [results, setResults] = useState<Suggestion[]>([]);
   /** Positions of suggestions already added. */
   const [added, setAdded] = useState<number[]>([]);
+  const [changingKey, setChangingKey] = useState(false);
   const pending = useRef<AbortController | null>(null);
   // Closing the screen cancels a request in progress.
   useEffect(() => () => pending.current?.abort(), []);
@@ -259,6 +261,29 @@ function Content({ input, mealLabel, ai, onSaveAi, onAdd }: Props) {
           Added foods go to {mealLabel}. These are AI estimates: check labels, especially if you have an allergy.
         </Text>
       )}
+
+      {/* Always here, since a saved key can expire or be deleted. */}
+      <View style={s.keyHelp}>
+        <Text style={s.hint}>API key expired or not working?</Text>
+        <Text style={s.link} onPress={openKeysPage} accessibilityRole="link">
+          {KEYS_URL}
+        </Text>
+        <Pressable onPress={() => setChangingKey(!changingKey)} hitSlop={8}>
+          <Text style={s.link}>{changingKey ? 'Cancel' : 'Enter a new key'}</Text>
+        </Pressable>
+      </View>
+      {changingKey && (
+        <View style={s.card}>
+          <AiSettingsForm
+            ai={ai}
+            onSave={(next) => {
+              onSaveAi(next);
+              setChangingKey(false);
+              setError(null);
+            }}
+          />
+        </View>
+      )}
     </>
   );
 }
@@ -288,6 +313,7 @@ const styles = (t: Theme) =>
     primary: { backgroundColor: t.accent, borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
     primaryText: { color: t.accentText, fontSize: 15, fontWeight: '700' },
     error: { fontSize: 14, color: t.danger },
+    keyHelp: { gap: 10, marginTop: 8, paddingHorizontal: 4, alignItems: 'flex-start' },
     stats: { paddingVertical: 10, gap: 4 },
     stat: { fontSize: 14, color: t.muted, fontWeight: '600' },
     statValue: { color: t.text, fontWeight: '800' },

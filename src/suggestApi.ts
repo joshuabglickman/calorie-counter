@@ -162,7 +162,7 @@ export function parseResponse(json: ApiResponse): Suggestion[] {
 }
 
 function httpError(status: number, message: string | undefined): SuggestError {
-  if (status === 401) return new SuggestError('Claude didn’t accept your API key. Check it in Settings → Food ideas.');
+  if (status === 401) return new SuggestError('Claude didn’t accept your API key. It may have expired. Use the link below to get a new one.');
   if (status === 429) return new SuggestError('Too many requests, or your spending limit was reached. Try again later.');
   if (status >= 500) return new SuggestError('Claude is busy right now. Try again in a minute.');
   // Such as being out of credit: the API's own message says what to do.
