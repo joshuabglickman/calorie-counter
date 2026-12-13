@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ReactNode, useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppVersion } from './AppVersion';
 import { Column, Display, GlucoseUnit, SummaryItem } from './storage';
@@ -23,7 +23,7 @@ export const shown = (map: Partial<Record<string, boolean>>, key: string) => map
 
 const COLLAPSED_KEY = 'caloriecounter:collapsedSettings';
 
-type Group = 'favorites' | 'columns' | 'summary' | 'glucose' | 'version';
+type Group = 'favorites' | 'ideas' | 'columns' | 'summary' | 'glucose' | 'version';
 
 /** Preferences: favorite meals, which columns and summary items to show, blood sugar unit. Also app updates. */
 export function SettingsModal({
@@ -31,6 +31,7 @@ export function SettingsModal({
   display,
   glucoseUnit,
   favoriteMeals,
+  foodIdeas,
   onClose,
   onChange,
   onGlucoseUnit,
@@ -40,6 +41,8 @@ export function SettingsModal({
   glucoseUnit: GlucoseUnit;
   /** The list of favorite meals to edit. */
   favoriteMeals: ReactNode;
+  /** API key and notes for AI food ideas. */
+  foodIdeas: ReactNode;
   onClose: () => void;
   onChange: (display: Display) => void;
   onGlucoseUnit: (unit: GlucoseUnit) => void;
@@ -99,15 +102,19 @@ export function SettingsModal({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={[s.screen, { paddingTop: insets.top }]}>
+      <KeyboardAvoidingView behavior="padding" style={[s.screen, { paddingTop: insets.top }]}>
         <View style={s.header}>
           <Text style={s.title}>Settings</Text>
           <Pressable onPress={onClose} hitSlop={10}>
             <Text style={s.done}>Done</Text>
           </Pressable>
         </View>
-        <ScrollView contentContainerStyle={{ padding: 12, paddingBottom: insets.bottom + 24 }}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ padding: 12, paddingBottom: insets.bottom + 24 }}
+        >
           {group('favorites', 'Favorite meals', <View style={s.card}>{favoriteMeals}</View>)}
+          {group('ideas', 'Food ideas', <View style={s.card}>{foodIdeas}</View>)}
           {group(
             'columns',
             'Columns in the food list',
@@ -144,7 +151,7 @@ export function SettingsModal({
             </View>,
           )}
         </ScrollView>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

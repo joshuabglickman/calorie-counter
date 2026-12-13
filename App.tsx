@@ -18,6 +18,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { exportBackup, pickBackup, saveBackupToFolder } from './src/backup';
+import { useAiSettings } from './src/aiSettings';
 import { addDays, formatDay, todayKey } from './src/dates';
 import { EntryDraft, EntryForm } from './src/EntryForm';
 import { normalize } from './src/foodDb';
@@ -51,6 +52,7 @@ import {
   saveData,
   WeightUnit,
 } from './src/storage';
+import { AiSettingsForm, SuggestModal } from './src/Suggest';
 import { Theme, useTheme } from './src/theme';
 import { useMealDrag } from './src/useMealDrag';
 
@@ -115,6 +117,8 @@ function Main() {
   const [glucoseOpen, setGlucoseOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [favMeal, setFavMeal] = useState<Meal | null>(null);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const { ai, saveAi } = useAiSettings();
   const cols = COLS.filter((c) => shown(data.display.columns, c.key));
 
   useEffect(() => {
@@ -232,8 +236,8 @@ function Main() {
       return { ...prev, foods };
     });
 
-  /** Adds a favorite's foods to the day being viewed, under the given meal. */
-  const addFavorite = (items: FavoriteItem[], meal: Meal) => {
+  /** Adds foods from a favorite or a suggestion to the day being viewed, under the given meal. */
+  const addItems = (items: FavoriteItem[], meal: Meal) => {
     const now = Date.now();
     setData((prev) => ({
       ...prev,
@@ -243,7 +247,6 @@ function Main() {
         ...items.map((e, i) => ({ ...e, id: newId(), date: day, meal, createdAt: now + i })),
       ],
     }));
-    setFavMeal(null);
   };
 
   const saveFavorite = (name: string, items: FavoriteItem[], replaceId?: string) => {
@@ -297,6 +300,16 @@ function Main() {
   }
 
   const isToday = day === todayKey();
+  const nextMeal = mealForTime(new Date());
+  /** Foods eaten lately, newest first, as a hint of what they like. */
+  const recentFoods = () => {
+    const since = addDays(day, -14);
+    const names = data.entries
+      .filter((e) => e.date >= since && e.date < day)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((e) => e.name);
+    return [...new Set(names)].slice(0, 40);
+  };
 
   return (
     <View style={[s.screen, { paddingTop: insets.top }]}>
@@ -467,12 +480,20 @@ function Main() {
           </View>
 
           {!dragging && (
-            <Pressable
-              onPress={() => openAdd()}
-              style={({ pressed }) => [s.fab, { bottom: insets.bottom + 16 }, pressed && { opacity: 0.85 }]}
-            >
-              <Text style={s.fabText}>＋ Add food</Text>
-            </Pressable>
+            <View style={[s.fabRow, { bottom: insets.bottom + 16 }]} pointerEvents="box-none">
+              {isToday && (
+                <Pressable
+                  onPress={() => setSuggestOpen(true)}
+                  style={({ pressed }) => [s.fab, s.fabSecondary, pressed && { opacity: 0.85 }]}
+                  accessibilityLabel="What can I still eat?"
+                >
+                  <Text style={[s.fabText, { color: t.accent }]}>Ideas</Text>
+                </Pressable>
+              )}
+              <Pressable onPress={() => openAdd()} style={({ pressed }) => [s.fab, pressed && { opacity: 0.85 }]}>
+                <Text style={s.fabText}>＋ Add food</Text>
+              </Pressable>
+            </View>
           )}
         </>
       ) : (
@@ -508,8 +529,27 @@ function Main() {
         mealEntries={dayEntries.filter((e) => entryMeal(e) === favMeal)}
         favorites={data.favorites}
         onClose={() => setFavMeal(null)}
-        onAdd={(items) => favMeal && addFavorite(items, favMeal)}
+        onAdd={(items) => {
+          if (favMeal) addItems(items, favMeal);
+          setFavMeal(null);
+        }}
         onSave={saveFavorite}
+      />
+
+      <SuggestModal
+        visible={suggestOpen}
+        input={{
+          meal: nextMeal,
+          eaten: { kcal: dayTotal, carbs: dayCarbs, protein: dayProtein, sodium: daySodium },
+          goals: { kcal: data.goal, carbs: data.carbGoal, protein: data.proteinGoal, sodium: data.sodiumGoal },
+          today: dayEntries.map((e) => `${e.name} (${formatAmount(e.amount, e.unit)})`),
+          recent: suggestOpen ? recentFoods() : [],
+        }}
+        mealLabel={MEALS.find((m) => m.key === nextMeal)?.label ?? ''}
+        ai={ai}
+        onSaveAi={saveAi}
+        onAdd={(item) => addItems([item], nextMeal)}
+        onClose={() => setSuggestOpen(false)}
       />
 
       <WeightModal
@@ -563,6 +603,7 @@ function Main() {
             onDelete={(id) => setData((prev) => ({ ...prev, favorites: prev.favorites.filter((f) => f.id !== id) }))}
           />
         }
+        foodIdeas={<AiSettingsForm ai={ai} onSave={saveAi} />}
         onClose={() => setSettingsOpen(false)}
         onChange={(display) => setData((prev) => ({ ...prev, display }))}
         onGlucoseUnit={(glucoseUnit) => setData((prev) => ({ ...prev, glucoseUnit }))}
@@ -1158,9 +1199,9 @@ const styles = (t: Theme) =>
       marginBottom: 3,
       gap: 8,
     },
+    fabRow: { position: 'absolute', left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 10 },
+    fabSecondary: { backgroundColor: t.card },
     fab: {
-      position: 'absolute',
-      alignSelf: 'center',
       backgroundColor: t.accent,
       borderRadius: 999,
       paddingHorizontal: 20,
