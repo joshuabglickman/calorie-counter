@@ -1,3 +1,4 @@
+import type { MenuFile } from './menuFiles';
 import type { Meal } from './storage';
 import { unitBasis, UNITS } from './storage';
 
@@ -9,6 +10,8 @@ import { unitBasis, UNITS } from './storage';
 const URL = 'https://api.anthropic.com/v1/messages';
 const MODEL = 'claude-opus-5-5';
 const TIMEOUT_MS = 90_000;
+/** Menus take longer to send and read. */
+const MENU_TIMEOUT_MS = 180_000;
 
 export type SuggestInput = {
   /** Local time, e.g. "8:40 PM". */
@@ -23,6 +26,8 @@ export type SuggestInput = {
   notes: string;
   /** What they typed this time, e.g. "something salty". */
   request: string;
+  /** Photos or PDFs of a menu to choose from; empty for general ideas. */
+  menu: MenuFile[];
 };
 
 export type Suggestion = {
@@ -67,11 +72,14 @@ If a limit is nearly used up or already exceeded, suggest the foods that add the
 
 The person's standing notes may include allergies: never suggest anything that conflicts with them. Follow their request for this time too. Recent foods hint at their tastes; don't just repeat them.
 
+If a menu is attached, they are choosing from it: suggest only dishes that are on it, using the menu's own names. Use nutrition values printed on the menu when there are any, otherwise estimate for a typical restaurant portion, which is often large and salty. Small changes (no bun, dressing on the side) or a partial portion (0.5 serving) are fine when they make a dish fit; put a change in the name and explain it in the reason. If fewer than 5 dishes are good choices, suggest fewer. If nothing fits, give the closest choices and say so in the reason. If the attached files aren't a readable menu, return no suggestions and say what's wrong in "problem"; otherwise leave "problem" empty.
+
 Give typical nutrition values for the whole portion. Keep each name short, without the amount in it, and each reason to one short sentence.`;
 
 const SCHEMA = {
   type: 'object',
   properties: {
+    problem: { type: 'string', description: 'Why there are no suggestions; empty when there are some' },
     suggestions: {
       type: 'array',
       items: {
@@ -91,7 +99,7 @@ const SCHEMA = {
       },
     },
   },
-  required: ['suggestions'],
+  required: ['problem', 'suggestions'],
   additionalProperties: false,
 };
 
@@ -112,12 +120,24 @@ export function buildRequest(input: SuggestInput) {
     `Recent foods: ${input.recent.join('; ') || 'none'}`,
     `Standing notes: ${input.notes.trim() || 'none'}`,
     `Request this time: ${input.request.trim() || 'none'}`,
+    ...(input.menu.length ? ['The attached files are the menu to choose from.'] : []),
   ].join('\n');
   return {
     model: MODEL,
     max_tokens: 16000,
     system: SYSTEM,
-    messages: [{ role: 'user', content: prompt }],
+    messages: [
+      {
+        role: 'user',
+        content: [
+          ...input.menu.map((f) => ({
+            type: f.mediaType === 'application/pdf' ? 'document' : 'image',
+            source: { type: 'base64', media_type: f.mediaType, data: f.base64 },
+          })),
+          { type: 'text', text: prompt },
+        ],
+      },
+    ],
     output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
     // If a safety check wrongly declines, let another Claude model answer instead.
     fallbacks: 'default',
@@ -135,8 +155,9 @@ export function parseResponse(json: ApiResponse): Suggestion[] {
   if (json.stop_reason === 'refusal') throw new SuggestError('Claude declined that request. Try wording it differently.');
   const text = (json.content ?? []).map((b) => (b.type === 'text' ? (b.text ?? '') : '')).join('');
   let items: unknown;
+  let problem: unknown;
   try {
-    items = JSON.parse(text).suggestions;
+    ({ suggestions: items, problem } = JSON.parse(text));
   } catch {
     throw new SuggestError('The answer could not be read. Please try again.');
   }
@@ -157,7 +178,10 @@ export function parseResponse(json: ApiResponse): Suggestion[] {
       reason: typeof i.reason === 'string' ? i.reason : '',
     });
   }
-  if (out.length === 0) throw new SuggestError('No suggestions came back. Please try again.');
+  if (out.length === 0)
+    throw new SuggestError(
+      typeof problem === 'string' && problem.trim() ? problem.trim() : 'No suggestions came back. Please try again.',
+    );
   return out;
 }
 
@@ -174,7 +198,7 @@ export async function suggestFoods(input: SuggestInput, apiKey: string, signal: 
   const ctrl = new AbortController();
   const abort = () => ctrl.abort();
   signal.addEventListener('abort', abort);
-  const timer = setTimeout(abort, TIMEOUT_MS);
+  const timer = setTimeout(abort, input.menu.length ? MENU_TIMEOUT_MS : TIMEOUT_MS);
   try {
     const res = await fetch(URL, {
       method: 'POST',

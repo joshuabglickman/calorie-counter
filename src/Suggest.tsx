@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AiSettings } from './aiSettings';
+import { MAX_MENU_FILES, MenuFile, MenuFileError, pickMenuFiles } from './menuFiles';
 import { FavoriteItem, fmtCarbs, formatAmount } from './storage';
 import { brokenLimits, kcalPerUnit, remaining, SuggestError, suggestFoods, SuggestInput, Suggestion } from './suggestApi';
 import { Theme, useTheme } from './theme';
@@ -81,8 +82,8 @@ export function AiSettingsForm({ ai, onSave }: { ai: AiSettings; onSave: (next: 
         multiline
       />
       <Text style={s.hint}>
-        Asking sends Claude your goals, today’s totals and foods, recent food names and these notes. The key stays on this
-        phone and isn’t in backups.
+        Asking sends Claude your goals, today’s totals and foods, recent food names, these notes and any menu you attach.
+        The key stays on this phone and isn’t in backups.
       </Text>
       {changed && (
         <Pressable onPress={save} style={({ pressed }) => [s.primary, pressed && { opacity: 0.8 }]}>
@@ -95,7 +96,7 @@ export function AiSettingsForm({ ai, onSave }: { ai: AiSettings; onSave: (next: 
 
 type Props = {
   /** Everything about the day except what's typed here. */
-  input: Omit<SuggestInput, 'time' | 'notes' | 'request'>;
+  input: Omit<SuggestInput, 'time' | 'notes' | 'request' | 'menu'>;
   mealLabel: string;
   ai: AiSettings;
   onSaveAi: (next: AiSettings) => void;
@@ -138,6 +139,7 @@ function Content({ input, mealLabel, ai, onSaveAi, onAdd }: Props) {
   const [results, setResults] = useState<Suggestion[]>([]);
   /** Positions of suggestions already added. */
   const [added, setAdded] = useState<number[]>([]);
+  const [menu, setMenu] = useState<MenuFile[]>([]);
   const [changingKey, setChangingKey] = useState(false);
   const pending = useRef<AbortController | null>(null);
   // Closing the screen cancels a request in progress.
@@ -161,7 +163,7 @@ function Content({ input, mealLabel, ai, onSaveAi, onAdd }: Props) {
     setError(null);
     try {
       const time = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-      const found = await suggestFoods({ ...input, time, notes: ai.notes, request }, ai.apiKey, ctrl.signal);
+      const found = await suggestFoods({ ...input, time, notes: ai.notes, request, menu }, ai.apiKey, ctrl.signal);
       if (ctrl.signal.aborted) return;
       setResults(found);
       setAdded([]);
@@ -169,6 +171,16 @@ function Content({ input, mealLabel, ai, onSaveAi, onAdd }: Props) {
       if (!ctrl.signal.aborted) setError(e instanceof SuggestError ? e.message : 'Something went wrong. Please try again.');
     } finally {
       if (!ctrl.signal.aborted) setBusy(false);
+    }
+  };
+
+  const attach = async () => {
+    setError(null);
+    try {
+      const files = await pickMenuFiles(MAX_MENU_FILES - menu.length);
+      setMenu((prev) => [...prev, ...files]);
+    } catch (e) {
+      setError(e instanceof MenuFileError ? e.message : 'The file could not be opened.');
     }
   };
 
@@ -213,16 +225,54 @@ function Content({ input, mealLabel, ai, onSaveAi, onAdd }: Props) {
         style={[s.input, { backgroundColor: t.card }]}
         value={request}
         onChangeText={setRequest}
-        placeholder="In the mood for…? (optional) e.g. something salty, I have eggs"
+        placeholder={
+          menu.length
+            ? 'In the mood for…? (optional) e.g. no fried food'
+            : 'In the mood for…? (optional) e.g. something salty, I have eggs'
+        }
         placeholderTextColor={t.muted}
         multiline
       />
+      {menu.map((f, i) => (
+        <View key={i} style={[s.card, s.file]}>
+          <Text style={s.fileName} numberOfLines={1}>
+            {f.name}
+          </Text>
+          <Pressable
+            onPress={() => setMenu((prev) => prev.filter((_, x) => x !== i))}
+            disabled={busy}
+            hitSlop={10}
+            accessibilityLabel={`Remove ${f.name}`}
+          >
+            <Text style={s.remove}>✕</Text>
+          </Pressable>
+        </View>
+      ))}
+      {menu.length < MAX_MENU_FILES && (
+        <Pressable
+          onPress={attach}
+          disabled={busy}
+          style={({ pressed }) => [s.secondary, (pressed || busy) && { opacity: 0.6 }]}
+        >
+          <Text style={s.secondaryText}>{menu.length ? '＋ Add another page' : '＋ Add a menu (photo or PDF)'}</Text>
+        </Pressable>
+      )}
       <Pressable
         onPress={ask}
         disabled={busy}
         style={({ pressed }) => [s.primary, (pressed || busy) && { opacity: 0.6 }]}
       >
-        <Text style={s.primaryText}>{busy ? 'Thinking…' : results.length ? 'Suggest again' : 'Suggest foods'}</Text>
+        <Text style={s.primaryText}>
+          {busy
+            ? menu.length
+              ? 'Reading the menu…'
+              : 'Thinking…'
+            : menu.length
+              ? 'Suggest from this menu'
+              : results.length
+                ? 'Suggest again'
+                : 'Suggest foods'}
+        </Text>
       </Pressable>
       {busy && <ActivityIndicator color={t.accent} />}
       {error && <Text style={s.error}>{error}</Text>}
@@ -258,7 +308,8 @@ function Content({ input, mealLabel, ai, onSaveAi, onAdd }: Props) {
       })}
       {results.length > 0 && (
         <Text style={s.hint}>
-          Added foods go to {mealLabel}. These are AI estimates: check labels, especially if you have an allergy.
+          Added foods go to {mealLabel}. These are AI estimates: check labels or ask the restaurant, especially if you have an
+          allergy.
         </Text>
       )}
 
@@ -312,6 +363,11 @@ const styles = (t: Theme) =>
     link: { fontSize: 13, fontWeight: '700', color: t.accent },
     primary: { backgroundColor: t.accent, borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
     primaryText: { color: t.accentText, fontSize: 15, fontWeight: '700' },
+    secondary: { backgroundColor: t.chip, borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
+    secondaryText: { color: t.accent, fontSize: 15, fontWeight: '700' },
+    file: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
+    fileName: { flex: 1, fontSize: 14, color: t.text },
+    remove: { fontSize: 15, color: t.muted, paddingHorizontal: 4 },
     error: { fontSize: 14, color: t.danger },
     keyHelp: { gap: 10, marginTop: 8, paddingHorizontal: 4, alignItems: 'flex-start' },
     stats: { paddingVertical: 10, gap: 4 },
